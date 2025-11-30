@@ -1,0 +1,348 @@
+repeat task.wait() until game:IsLoaded()
+repeat task.wait() until game.Players.LocalPlayer
+
+local Players           = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CoreGui           = game:GetService("CoreGui")
+
+local CommF = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_")
+local plr   = Players.LocalPlayer
+
+-- GIÁ TRÁI MUỐN UNSTORE (TRỪ DOUGH, DOUGH ƯU TIÊN RIÊNG)
+local MinPrice = 1000000      -- 1M
+local MaxPrice = 2500000      -- 2.5M
+
+-------------------------------------------------------
+-- ⭐ HÀM K34 GIỮ NGUYÊN (CHECK AWAKEN)
+-------------------------------------------------------
+local function k34()
+    local v99 = {}
+    local v100 = CommF:InvokeServer("getAwakenedAbilities")
+    if v100 then
+        for _, k90 in pairs(v100) do
+            task.wait()
+            if k90.Awakened then
+                table.insert(v99, k90.Key)
+            end
+        end
+    end
+    return table.concat(v99, ", ")
+end
+
+-- Thứ tự Dough gồm 6 skill (TAP trước V)
+local doughOrder = {"Z","F","X","C","TAP","V"}
+
+local function normalizeKey(key)
+    if not key then return nil end
+    key = tostring(key):gsub("%s+", "")
+    local up = string.upper(key)
+
+    if up == "TAP" or up == "TAPHOLD" then
+        return "TAP"
+    end
+
+    for _, k in ipairs({"Z","F","X","C","V"}) do
+        if up == k then
+            return k
+        end
+    end
+    return nil
+end
+
+local function GetDoughInfo()
+    local raw = k34()
+    local have = {}
+
+    for key in string.gmatch(raw, "[^,%s]+") do
+        local norm = normalizeKey(key)
+        if norm then
+            have[norm] = true
+        end
+    end
+
+    local awakenedList = {}
+    local missingList  = {}
+
+    for _, key in ipairs(doughOrder) do
+        if have[key] then
+            table.insert(awakenedList, key)
+        else
+            table.insert(missingList, key)
+        end
+    end
+
+    return {
+        raw          = raw,
+        have         = have,
+        awakenedList = awakenedList,
+        missingList  = missingList,
+        count        = #awakenedList,
+        total        = #doughOrder
+    }
+end
+
+local function IsDoughFull()
+    local info = GetDoughInfo()
+    return #info.missingList == 0
+end
+
+-------------------------------------------------------
+-- ⭐ OVERLAY TEXT (KHÔNG NỀN, CHỈ CHỮ)
+-------------------------------------------------------
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name  = "DoughTextOverlay"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = CoreGui
+
+local textLabel = Instance.new("TextLabel")
+textLabel.Size = UDim2.new(0, 700, 0, 60)
+textLabel.Position = UDim2.new(0.5, -350, 0, 10)
+textLabel.BackgroundTransparency = 1
+textLabel.BorderSizePixel = 0
+textLabel.TextColor3 = Color3.fromRGB(255,255,255)
+textLabel.TextStrokeTransparency = 0.3
+textLabel.Font = Enum.Font.SourceSansBold
+textLabel.TextSize = 22
+textLabel.RichText = true
+textLabel.TextXAlignment = Enum.TextXAlignment.Center
+textLabel.TextYAlignment = Enum.TextYAlignment.Center
+textLabel.Parent = screenGui
+
+local function displayKey(k)
+    return (k == "TAP") and "Tap" or k
+end
+
+local function updateDoughText()
+    local info = GetDoughInfo()
+
+    local dispAwakened = {}
+    for _, k in ipairs(info.awakenedList) do
+        table.insert(dispAwakened, displayKey(k))
+    end
+
+    local dispMissing = {}
+    for _, k in ipairs(info.missingList) do
+        table.insert(dispMissing, displayKey(k))
+    end
+
+    local awakenedStr = (#dispAwakened > 0) and table.concat(dispAwakened, ", ") or "None"
+    local missingStr  = (#dispMissing  > 0) and table.concat(dispMissing,  ", ") or "None"
+    local nextSkill   = (#dispMissing  > 0) and displayKey(info.missingList[1]) or "FULL"
+
+    textLabel.Text = string.format(
+        '<font color="#FFFFFF">Dough: </font><font color="#FFFF00">%d/%d</font>' ..
+        ' | <font color="#FFFFFF">Current: </font><font color="#00BFFF">%s</font>' ..
+        ' | <font color="#FFFFFF">Next: </font><font color="#BF00FF">%s</font>' ..
+        ' | <font color="#FFFFFF">Missing: </font><font color="#FF4444">%s</font>',
+        info.count, info.total,
+        awakenedStr,
+        nextSkill,
+        missingStr
+    )
+end
+
+-- Thread overlay + shutdown khi full 6 chiêu
+task.spawn(function()
+    while task.wait(5) do
+        local ok, err = pcall(updateDoughText)
+        if not ok then
+            warn("[DoughOverlay] error:", err)
+        end
+
+        if IsDoughFull() then
+            writefile(plr.Name .. "_dough_full.txt", "Completed-Dough")
+            task.wait(1)
+            game:Shutdown()
+        end
+    end
+end)
+
+-------------------------------------------------------
+-- ⭐ CHECK ĐANG CÓ TRÁI TRÊN NGƯỜI
+-------------------------------------------------------
+local function HasFruit()
+    if plr.Backpack then
+        for _, v in ipairs(plr.Backpack:GetChildren()) do
+            if v:IsA("Tool") and string.find(v.Name, "Fruit") then
+                return true
+            end
+        end
+    end
+    if plr.Character then
+        for _, v in ipairs(plr.Character:GetChildren()) do
+            if v:IsA("Tool") and string.find(v.Name, "Fruit") then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-------------------------------------------------------
+-- ⭐ LẤY GIÁ TRÁI
+-------------------------------------------------------
+local fruitsInfo = CommF:InvokeServer("GetFruits", false)
+
+local function GetFruitPrice(name)
+    if typeof(fruitsInfo) ~= "table" then return 0 end
+
+    if fruitsInfo[name] and fruitsInfo[name].Price then
+        return fruitsInfo[name].Price
+    end
+
+    for _, v in pairs(fruitsInfo) do
+        if typeof(v) == "table" then
+            if (v.Name == name or v[1] == name) and v.Price then
+                return v.Price
+            end
+        end
+    end
+    return 0
+end
+
+-------------------------------------------------------
+-- ⭐ HÀM ĂN DOUGH (TỪ SCRIPT BẠN GỬI)
+-------------------------------------------------------
+local function getChar()
+    local c = plr.Character
+    if not c or not c.Parent then
+        c = plr.CharacterAdded:Wait()
+    end
+    return c
+end
+
+local function EatEquippedFruit()
+    local char = getChar()
+    local tool = char:FindFirstChildOfClass("Tool")
+    if not tool then
+        print("❌ Không có Tool nào đang cầm")
+        return
+    end
+
+    local eatRemote = tool:FindFirstChild("EatRemote", true)
+    if not eatRemote then
+        print("❌ Tool đang cầm không có EatRemote")
+        return
+    end
+
+    pcall(function()
+        if eatRemote:IsA("RemoteFunction") then
+            eatRemote:InvokeServer()
+        else
+            eatRemote:FireServer()
+        end
+    end)
+
+    print("🎂 Đã gửi yêu cầu ăn trái từ EatRemote")
+end
+
+local function EquipDoughThenEat()
+    local char = getChar()
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+
+    local doughTool
+    for _, v in ipairs(plr.Backpack:GetChildren()) do
+        if v:GetAttribute("OriginalName") == "Dough-Dough" or (v.Name and v.Name:find("Dough")) then
+            doughTool = v
+            break
+        end
+    end
+
+    if not doughTool then
+        print("❌ Không tìm thấy Dough trong Backpack")
+        return
+    end
+
+    hum:EquipTool(doughTool)
+    task.wait(0.2)
+    EatEquippedFruit()
+end
+
+-------------------------------------------------------
+-- ⭐ AUTO UNSTORE
+--  - ƯU TIÊN UNSTORE TRÁI CÓ "Dough" TRONG TÊN + ĂN LUÔN
+--  - Nếu không có Dough → unstore trái trong MinPrice–MaxPrice
+--  - Khi next skill là TAP và đã unstore 1 lần → dừng unstore vĩnh viễn
+-------------------------------------------------------
+local tapFinalUnstoreDone = false
+
+task.spawn(function()
+    while task.wait(1.5) do
+        local info = GetDoughInfo()
+
+        -- Nếu Dough FULL 6 chiêu → không unstore nữa
+        if #info.missingList == 0 then
+            continue
+        end
+
+        -- Nếu đã unstore 1 lần cuối ở TAP → dừng unstore vĩnh viễn
+        if tapFinalUnstoreDone then
+            continue
+        end
+
+        -- Nếu đang có trái trên người → không unstore
+        if HasFruit() then
+            continue
+        end
+
+        local nextSkillKey = info.missingList[1]  -- Z/F/X/C/TAP/V
+
+        -- Lấy inventory
+        local inv = CommF:InvokeServer("getInventory")
+        if typeof(inv) ~= "table" then
+            continue
+        end
+
+        local didUnstore = false
+
+        ---------------------------------------------------
+        -- ⭐ ƯU TIÊN 1: UNSTORE TRÁI DOUGH TRƯỚC + ĂN
+        ---------------------------------------------------
+        for _, item in pairs(inv) do
+            if item.Type == "Blox Fruit" and item.Name and string.find(item.Name, "Dough") then
+                print("UNSTORE DOUGH:", item.Name)
+                CommF:InvokeServer("LoadFruit", item.Name)
+                didUnstore = true
+                task.wait(1)
+
+                -- Ăn Dough sau khi unstore
+                EquipDoughThenEat()
+                break
+            end
+        end
+
+        -- Nếu vừa unstore Dough
+        if didUnstore then
+            if nextSkillKey == "TAP" then
+                tapFinalUnstoreDone = true
+                print("[Dough] Đã unstore Dough lần cuối cho giai đoạn TAP → dừng auto-unstore.")
+            end
+            continue
+        end
+
+        ---------------------------------------------------
+        -- ⭐ ƯU TIÊN 2: UNSTORE TRÁI TRONG KHOẢNG GIÁ
+        ---------------------------------------------------
+        for _, item in pairs(inv) do
+            if item.Type == "Blox Fruit" then
+                local name  = item.Name
+                local price = GetFruitPrice(name) or item.Price or 0
+
+                if price >= MinPrice and price <= MaxPrice then
+                    print("UNSTORE:", name, "| Price:", price)
+                    CommF:InvokeServer("LoadFruit", name)
+                    didUnstore = true
+                    task.wait(1)
+                    break
+                end
+            end
+        end
+
+        -- Nếu unstore xảy ra trong giai đoạn TAP → đánh dấu lần cuối
+        if didUnstore and nextSkillKey == "TAP" then
+            tapFinalUnstoreDone = true
+            print("[Dough] Đã unstore 1 lần cho giai đoạn TAP → dừng auto-unstore.")
+        end
+    end
+end)
